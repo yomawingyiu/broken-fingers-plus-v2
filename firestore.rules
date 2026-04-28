@@ -1,0 +1,192 @@
+rules_version = '2';
+
+// ============================================================
+// BROKEN FINGERS PLUS - Firestore 安全規則
+// 修正項目：過期規則、無存取控制、無角色權限
+// 最後更新：2026-04-06
+// ============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --------------------------------------------------------
+    // 輔助函式
+    // --------------------------------------------------------
+
+    // 是否已通過 Firebase Auth 驗證
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // 取得使用者角色（從 custom claims）
+    function getUserRole() {
+      return request.auth.token.role;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && getUserRole() == 'admin';
+    }
+
+    function isManagerOrAbove() {
+      return isAuthenticated() && (getUserRole() == 'admin' || getUserRole() == 'manager');
+    }
+
+    function isCashierOrAbove() {
+      return isAuthenticated()
+        && (getUserRole() == 'admin' || getUserRole() == 'manager' || getUserRole() == 'cashier');
+    }
+
+    // 驗證欄位為非負整數（以分為單位的金額）
+    function isNonNegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
+    // 驗證欄位為非負數字（可為整數或浮點）
+    function isNonNegativeNumber(value) {
+      return value is number && value >= 0;
+    }
+
+    // 驗證字串非空
+    function isNonEmptyString(value) {
+      return value is string && value.size() > 0;
+    }
+
+    // --------------------------------------------------------
+    // 預設：拒絕所有存取
+    // --------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --------------------------------------------------------
+    // 商品 (Products)
+    // 收銀員可讀取，經理以上可新增/編輯，僅管理員可刪除
+    // --------------------------------------------------------
+    match /products/{productId} {
+      allow read: if isCashierOrAbove();
+
+      allow create: if isManagerOrAbove()
+        && isNonEmptyString(request.resource.data.name)
+        && isNonNegativeInt(request.resource.data.price)
+        && isNonNegativeNumber(request.resource.data.stock)
+        && isNonEmptyString(request.resource.data.category);
+
+      allow update: if isManagerOrAbove()
+        && isNonEmptyString(request.resource.data.name)
+        && isNonNegativeInt(request.resource.data.price)
+        && isNonNegativeNumber(request.resource.data.stock);
+
+      allow delete: if isAdmin();
+    }
+
+    // --------------------------------------------------------
+    // 交易紀錄 (Transactions)
+    // 收銀員可新增，經理以上可編輯/刪除
+    // --------------------------------------------------------
+    match /transactions/{transactionId} {
+      allow read: if isCashierOrAbove();
+
+      allow create: if isCashierOrAbove()
+        && isNonEmptyString(request.resource.data.transactionId)
+        && isNonNegativeInt(request.resource.data.totalAmount)
+        && isNonEmptyString(request.resource.data.paymentMethod)
+        && isNonEmptyString(request.resource.data.staffId)
+        && isNonEmptyString(request.resource.data.marketId)
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.timestamp is timestamp;
+
+      allow update: if isManagerOrAbove();
+      allow delete: if isManagerOrAbove();
+    }
+
+    // --------------------------------------------------------
+    // 客戶 (Customers)
+    // 收銀員可讀取/新增，經理以上可編輯/刪除
+    // --------------------------------------------------------
+    match /customers/{customerId} {
+      allow read: if isCashierOrAbove();
+
+      allow create: if isCashierOrAbove()
+        && isNonEmptyString(request.resource.data.name)
+        && isNonNegativeInt(request.resource.data.storeCredit);
+
+      allow update: if isManagerOrAbove()
+        && isNonNegativeInt(request.resource.data.storeCredit);
+
+      allow delete: if isManagerOrAbove();
+    }
+
+    // --------------------------------------------------------
+    // 設定 (Config / Settings)
+    // 僅管理員可寫入，所有已驗證使用者可讀取
+    // --------------------------------------------------------
+    match /config/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // --------------------------------------------------------
+    // 稽核日誌 (AuditLog) — 僅可附加，僅管理員可讀取/刪除
+    // --------------------------------------------------------
+    match /auditLog/{logId} {
+      // 所有已驗證使用者可新增（僅附加）
+      allow create: if isAuthenticated()
+        && isNonEmptyString(request.resource.data.action)
+        && request.resource.data.timestamp is timestamp
+        && isNonEmptyString(request.resource.data.uid);
+
+      // 僅管理員可讀取與刪除
+      allow read: if isAdmin();
+      allow delete: if isAdmin();
+
+      // 禁止更新（附加專用）
+      allow update: if false;
+    }
+
+    // --------------------------------------------------------
+    // 折扣規則 (Discount Rules)
+    // 經理以上可寫入，所有已驗證使用者可讀取
+    // --------------------------------------------------------
+    match /discountRules/{ruleId} {
+      allow read: if isCashierOrAbove();
+
+      allow create, update: if isManagerOrAbove()
+        && isNonEmptyString(request.resource.data.name)
+        && isNonNegativeNumber(request.resource.data.value);
+
+      allow delete: if isManagerOrAbove();
+    }
+
+    // --------------------------------------------------------
+    // 員工 (Staff)
+    // 僅管理員可寫入，經理以上可讀取
+    // --------------------------------------------------------
+    match /staff/{staffId} {
+      allow read: if isManagerOrAbove();
+      allow write: if isAdmin();
+    }
+
+    // --------------------------------------------------------
+    // 市場/分店 (Markets)
+    // 僅管理員可寫入，所有已驗證使用者可讀取
+    // --------------------------------------------------------
+    match /markets/{marketId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // --------------------------------------------------------
+    // 交易計數器（用於產生交易編號）
+    // 所有已驗證使用者可讀寫（由 transaction 原子操作使用）
+    // --------------------------------------------------------
+    match /counters/{counterId} {
+      allow read, write: if isAuthenticated();
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "broken-fingers-plus-v2",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "migrate:audit": "node migrations/001_add_audit_log.js",
+    "migrate:amounts": "node migrations/002_fix_transaction_amounts.js",
+    "migrate:amounts:dry": "node migrations/002_fix_transaction_amounts.js --dry-run"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0",
+    "jspdf": "^2.5.2",
+    "lucide-react": "^0.460.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.0.0",
+    "recharts": "^2.15.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.0.0"
+  }
+}
